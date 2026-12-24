@@ -148,6 +148,8 @@ socket.on('translation-error', (msg) => alert('Erreur de traduction: ' + msg));
 let recognition;
 let listening = false;
 let dictationFatalError = false;
+let pendingText = '';
+let silenceTimer = null;
 
 const DICT_ERROR_MESSAGES = {
   'not-allowed': "Microphone refuse. Verifiez l'autorisation microphone pour ce site/navigateur (reglages du telephone > Applications > Chrome > Autorisations > Microphone), puis reessayez.",
@@ -190,25 +192,48 @@ function toggleDictation() {
     recognition.onstart = () => {
       setDictStatus('Micro actif, en ecoute...');
     };
+    function finalizeSpeech(finalText) {
+      finalText = finalText.trim();
+      if (!finalText) return;
+      const autoSend = document.getElementById('autoSend').checked;
+      if (autoSend) {
+        sendPayload(finalText); // traduit et envoie directement, sans clic
+      } else {
+        document.getElementById('text').value += finalText + ' ';
+      }
+    }
+
+    // Sur Chrome/Android, en mode continu, un resultat n'est quasiment jamais
+    // marque "definitif" (isFinal) : on detecte donc nous-memes une pause dans
+    // la parole (silence ~1.5s sans changement) pour considerer la phrase comme
+    // terminee et declencher la traduction, sans attendre isFinal.
+    pendingText = '';
+    clearTimeout(silenceTimer);
+
     recognition.onresult = (event) => {
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         const transcript = result[0].transcript;
         if (result.isFinal) {
-          const finalText = transcript.trim();
-          if (!finalText) continue;
-          const autoSend = document.getElementById('autoSend').checked;
-          if (autoSend) {
-            sendPayload(finalText); // traduit et envoie directement, sans clic
-          } else {
-            document.getElementById('text').value += finalText + ' ';
-          }
+          clearTimeout(silenceTimer);
+          pendingText = '';
+          finalizeSpeech(transcript);
         } else {
           interim += transcript;
         }
       }
-      setDictStatus(interim ? ('En cours : ' + interim) : 'Micro actif, en ecoute...');
+      if (interim) {
+        pendingText = interim;
+        setDictStatus('En cours : ' + interim);
+        clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(() => {
+          const toSend = pendingText;
+          pendingText = '';
+          finalizeSpeech(toSend);
+          setDictStatus('Micro actif, en ecoute...');
+        }, 1500);
+      }
     };
     recognition.onerror = (event) => {
       const known = DICT_ERROR_MESSAGES[event.error];
@@ -236,6 +261,8 @@ function toggleDictation() {
     }
   } else {
     listening = false;
+    clearTimeout(silenceTimer);
+    pendingText = '';
     recognition.stop();
     setDictStatus('');
     document.getElementById('dictBtn').textContent = 'Dicter (micro)';
