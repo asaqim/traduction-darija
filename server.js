@@ -20,8 +20,35 @@ const API_KEY = process.env.TRANSLATION_API_KEY;
 const MODEL = process.env.TRANSLATION_MODEL || ({
   anthropic: 'claude-3-5-haiku-20241022',
   openai: 'gpt-4o-mini',
-  groq: 'llama-3.3-70b-versatile'
+  groq: 'llama-3.3-70b-versatile',
+  huggingface: 'facebook/nllb-200-distilled-600M'
 }[PROVIDER] || 'gpt-4o-mini');
+
+// Codes de langue NLLB-200 (utilises uniquement par le fournisseur "huggingface").
+// NLLB est l'un des rares modeles a supporter explicitement le darija marocain (ary_Arab).
+const NLLB_TARGET_CODES = {
+  darija: 'ary_Arab',
+  arabe_standard: 'arb_Arab',
+  francais: 'fra_Latn',
+  anglais: 'eng_Latn'
+};
+const NLLB_SOURCE_CODES = {
+  francais: 'fra_Latn',
+  anglais: 'eng_Latn',
+  chinois: 'zho_Hans',
+  espagnol: 'spa_Latn',
+  allemand: 'deu_Latn',
+  italien: 'ita_Latn',
+  portugais: 'por_Latn',
+  arabe: 'arb_Arab',
+  russe: 'rus_Cyrl',
+  turc: 'tur_Latn',
+  neerlandais: 'nld_Latn',
+  japonais: 'jpn_Jpan',
+  coreen: 'kor_Hang',
+  hindi: 'hin_Deva',
+  darija_melangee: 'ary_Arab' // approximation : NLLB ne gere pas le melange de langues
+};
 
 // Langues de sortie proposees. voicePrefix sert a choisir une voix compatible
 // cote navigateur (audience.html) ; dir sert au sens d'affichage du texte.
@@ -79,7 +106,40 @@ async function translateText(text, sourceLang, targetLangKey) {
 
   let translated;
 
-  if (PROVIDER === 'anthropic') {
+  if (PROVIDER === 'huggingface') {
+    const tgtCode = NLLB_TARGET_CODES[targetLangKey] || NLLB_TARGET_CODES.darija;
+    const srcCode = NLLB_SOURCE_CODES[sourceLang] || 'fra_Latn';
+
+    // L'API d'inference gratuite "endort" les modeles peu utilises : le premier
+    // appel peut renvoyer une erreur 503 avec un temps de chargement estime.
+    // On retente une fois apres ce delai avant d'abandonner.
+    async function callHuggingFace() {
+      const res = await fetch(`https://api-inference.huggingface.co/models/${MODEL}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'authorization': `Bearer ${API_KEY}`
+        },
+        body: JSON.stringify({
+          inputs: text,
+          parameters: { src_lang: srcCode, tgt_lang: tgtCode }
+        })
+      });
+      const data = await res.json();
+      return { res, data };
+    }
+
+    let { res, data } = await callHuggingFace();
+    if (!res.ok && data.error && /loading/i.test(data.error) && data.estimated_time) {
+      const waitMs = Math.min(Math.ceil(data.estimated_time * 1000) + 500, 20000);
+      await new Promise(r => setTimeout(r, waitMs));
+      ({ res, data } = await callHuggingFace());
+    }
+    if (!res.ok) {
+      throw new Error(data.error || 'Erreur API Hugging Face');
+    }
+    translated = Array.isArray(data) ? data[0].translation_text.trim() : (data.translation_text || '').trim();
+  } else if (PROVIDER === 'anthropic') {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {

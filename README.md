@@ -1,7 +1,8 @@
 # Traduction en direct multilingue -> Darija/Arabe/Francais/Anglais (seminaires & conferences)
 
 Application web en temps reel :
-- **Page orateur** (`/admin.html`) : l'orateur choisit sa langue source (francais, anglais, chinois, espagnol, allemand, italien, portugais, arabe, russe, turc, neerlandais, japonais, coreen, hindi...) et tape ou dicte (micro) son discours. L'app traduit vers la langue de sortie choisie et l'envoie en direct.
+- **Page orateur** (`/admin.html`) : l'orateur choisit sa langue source (francais, anglais, chinois, espagnol, allemand, italien, portugais, arabe, russe, turc, neerlandais, japonais, coreen, hindi, ou "Darija melangee" pour le parler marocain naturel qui mele Darija/francais/anglais/tamazight dans la meme phrase) et tape ou dicte (micro) son discours. L'app traduit vers la langue de sortie choisie et l'envoie en direct.
+- **Note sur le tamazight** : les modeles d'IA actuels (Claude, GPT, Llama/Groq) ont un support tres limite du tamazight. Un mot isole en tamazight peut etre mal traduit ou laisse tel quel plutot que d'etre invente.
 - **Langues de sortie disponibles** : Arabe marocain (Darija), Arabe standard (Fusha), Francais, Anglais.
 - **Page public** (`/audience.html`) : les participants ouvrent un lien (ou scannent un QR code genere automatiquement) et voient la traduction s'afficher en direct sur leur telephone, sans rien installer. Un bouton "Activer la voix" permet aussi d'**entendre** la traduction lue a voix haute (synthese vocale du navigateur, aucune cle API supplementaire), avec la voix adaptee automatiquement a la langue de sortie choisie.
 
@@ -13,10 +14,16 @@ Application web en temps reel :
 ## Avant de deployer : il vous faut une cle API
 Choisissez un fournisseur :
 - **Groq** (rapide, free tier genereux) : creez une cle sur https://console.groq.com/keys
+- **Hugging Face** (gratuit, modele NLLB-200 qui supporte explicitement le Darija marocain) : creez un jeton (role "Read" suffit) sur https://huggingface.co/settings/tokens
 - **Anthropic** : creez une cle sur https://console.anthropic.com
 - **OpenAI** : creez une cle sur https://platform.openai.com
 
 Vous la renseignerez comme variable d'environnement sur Railway (voir etapes ci-dessous).
+
+### A propos du fournisseur Hugging Face (NLLB-200)
+- Gratuit, mais l'API d'inference "endort" les modeles peu utilises : le tout premier appel peut prendre 10-20 secondes pendant que le modele se charge (l'app retente automatiquement une fois).
+- NLLB est un modele de **traduction pure** (pas une IA conversationnelle) : il traduit une langue propre vers une autre. Il ne comprend **pas** l'option "Darija melangee" (phrase qui mele plusieurs langues) aussi bien que Claude/GPT/Llama -- pour ce cas d'usage, preferez un fournisseur IA (anthropic/openai/groq).
+- Avantage : NLLB-200 est l'un des tres rares modeles a supporter explicitement le darija marocain comme langue distincte (code `ary_Arab`), la ou Google Translate n'en a pas.
 
 ## Etapes pour heberger sur Railway
 
