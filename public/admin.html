@@ -157,10 +157,10 @@ const DICT_ERROR_MESSAGES = {
   'not-allowed': "Microphone refuse. Verifiez l'autorisation microphone pour ce site/navigateur (reglages du telephone > Applications > Chrome > Autorisations > Microphone), puis reessayez.",
   'service-not-allowed': "Le service de reconnaissance vocale est bloque sur cet appareil.",
   'audio-capture': "Aucun microphone detecte sur cet appareil.",
-  'network': "Erreur reseau pendant la reconnaissance vocale. Verifiez la connexion internet.",
-  'no-speech': null, // pas une vraie erreur, on relance juste
+  'network': "Erreur reseau pendant la reconnaissance vocale (le moteur a besoin d'internet pour fonctionner). Verifiez la connexion Wi-Fi/donnees.",
   'aborted': null
 };
+let noSpeechCount = 0;
 
 function setDictStatus(msg, isError) {
   let el = document.getElementById('dictStatus');
@@ -192,7 +192,7 @@ function toggleDictation() {
     // les segments marques comme definitifs (isFinal).
     recognition.interimResults = true;
     recognition.onstart = () => {
-      notAllowedRetries = 0; // le micro a bien demarre, on reinitialise le compteur
+      notAllowedRetries = 0; // le micro a bien demarre, on reinitialise les compteurs
       setDictStatus('Micro actif, en ecoute...');
     };
     function finalizeSpeech(finalText) {
@@ -227,6 +227,7 @@ function toggleDictation() {
         }
       }
       if (interim) {
+        noSpeechCount = 0; // de la parole est bien captee, on efface l'avertissement
         pendingText = interim;
         setDictStatus('En cours : ' + interim);
         clearTimeout(silenceTimer);
@@ -240,7 +241,15 @@ function toggleDictation() {
     };
     recognition.onerror = (event) => {
       const known = DICT_ERROR_MESSAGES[event.error];
-      if (known === null) return; // erreur benigne (silence, arret), on ignore
+      if (known === null) return; // erreur benigne (arret volontaire), on ignore
+      if (event.error === 'no-speech') {
+        // Benin en soi, mais si ca se repete sans arret alors que vous parlez
+        // fort, ca signale que le micro/reseau ne capte rien : on l'affiche au
+        // lieu de le cacher, pour aider au diagnostic.
+        noSpeechCount++;
+        setDictStatus(`Aucune parole captee (tentative ${noSpeechCount}). Parlez plus fort/pres du telephone, ou verifiez votre connexion internet.`);
+        return;
+      }
       if (event.error === 'not-allowed' && notAllowedRetries < MAX_NOT_ALLOWED_RETRIES) {
         // Souvent transitoire sur Android (le micro n'est pas encore libere par
         // le redemarrage precedent), meme avec la permission bien accordee :
