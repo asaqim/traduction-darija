@@ -147,35 +147,97 @@ socket.on('translation-error', (msg) => alert('Erreur de traduction: ' + msg));
 
 let recognition;
 let listening = false;
+let dictationFatalError = false;
+
+const DICT_ERROR_MESSAGES = {
+  'not-allowed': "Microphone refuse. Verifiez l'autorisation microphone pour ce site/navigateur (reglages du telephone > Applications > Chrome > Autorisations > Microphone), puis reessayez.",
+  'service-not-allowed': "Le service de reconnaissance vocale est bloque sur cet appareil.",
+  'audio-capture': "Aucun microphone detecte sur cet appareil.",
+  'network': "Erreur reseau pendant la reconnaissance vocale. Verifiez la connexion internet.",
+  'no-speech': null, // pas une vraie erreur, on relance juste
+  'aborted': null
+};
+
+function setDictStatus(msg, isError) {
+  let el = document.getElementById('dictStatus');
+  if (!el) {
+    el = document.createElement('p');
+    el.id = 'dictStatus';
+    el.style.cssText = 'font-size:13px; margin-top:6px;';
+    document.getElementById('dictBtn').insertAdjacentElement('afterend', el);
+  }
+  el.style.color = isError ? '#b91c1c' : '#6b7280';
+  el.textContent = msg || '';
+}
+
 function toggleDictation() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) { alert('Dictee non supportee sur ce navigateur (utilisez Chrome).'); return; }
   if (!listening) {
+    dictationFatalError = false;
+    setDictStatus('');
     recognition = new SpeechRecognition();
     const lang = document.getElementById('sourceLang').value;
     const langInfo = SOURCE_LANGS.find(l => l.value === lang);
     recognition.lang = langInfo ? langInfo.recog : 'fr-FR';
     recognition.continuous = true;
-    recognition.interimResults = false;
+    // interimResults=true : certains navigateurs mobiles (Chrome/Android) ne
+    // declenchent jamais de resultat "final" en continu et restent silencieux.
+    // En activant les resultats provisoires, on voit le texte apparaitre au fur
+    // et a mesure (preuve que le micro capte bien la voix), et on n'envoie que
+    // les segments marques comme definitifs (isFinal).
+    recognition.interimResults = true;
+    recognition.onstart = () => {
+      setDictStatus('Micro actif, en ecoute...');
+    };
     recognition.onresult = (event) => {
-      const transcript = event.results[event.results.length - 1][0].transcript.trim();
-      if (!transcript) return;
-      const autoSend = document.getElementById('autoSend').checked;
-      if (autoSend) {
-        sendPayload(transcript); // traduit et envoie directement, sans clic
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const transcript = result[0].transcript;
+        if (result.isFinal) {
+          const finalText = transcript.trim();
+          if (!finalText) continue;
+          const autoSend = document.getElementById('autoSend').checked;
+          if (autoSend) {
+            sendPayload(finalText); // traduit et envoie directement, sans clic
+          } else {
+            document.getElementById('text').value += finalText + ' ';
+          }
+        } else {
+          interim += transcript;
+        }
+      }
+      setDictStatus(interim ? ('En cours : ' + interim) : 'Micro actif, en ecoute...');
+    };
+    recognition.onerror = (event) => {
+      const known = DICT_ERROR_MESSAGES[event.error];
+      if (known === null) return; // erreur benigne (silence, arret), on ignore
+      if (known !== undefined) {
+        dictationFatalError = true;
+        listening = false;
+        document.getElementById('dictBtn').textContent = 'Dicter (micro)';
+        setDictStatus(known, true);
       } else {
-        document.getElementById('text').value += transcript + ' ';
+        setDictStatus('Erreur dictee : ' + event.error, true);
       }
     };
     recognition.onend = () => {
-      if (listening) recognition.start(); // relance automatique
+      if (listening && !dictationFatalError) {
+        try { recognition.start(); } catch (e) { /* deja demarre, ignore */ }
+      }
     };
-    recognition.start();
-    listening = true;
-    document.getElementById('dictBtn').textContent = 'Arreter la dictee';
+    try {
+      recognition.start();
+      listening = true;
+      document.getElementById('dictBtn').textContent = 'Arreter la dictee';
+    } catch (e) {
+      setDictStatus('Impossible de demarrer le micro : ' + e.message);
+    }
   } else {
     listening = false;
     recognition.stop();
+    setDictStatus('');
     document.getElementById('dictBtn').textContent = 'Dicter (micro)';
   }
 }
