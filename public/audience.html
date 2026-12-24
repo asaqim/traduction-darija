@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Traduction en direct</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  body { font-family: -apple-system, Arial, sans-serif; background: #0f1115; color: #fff; margin:0; padding: 24px; text-align:center; }
+  h2 { font-weight: 400; color: #9ca3af; font-size: 1em; }
+  #current { font-size: 2.2em; margin: 24px auto; min-height: 90px; color: #34d399; font-weight: 700; max-width: 900px; line-height: 1.4; }
+  #status { color: #6b7280; font-size: 0.9em; margin-bottom: 10px; }
+  #history { font-size: 1em; color: #9ca3af; max-width: 800px; margin: 30px auto 0; }
+  .entry { margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #262a33; text-align: right; }
+  .original { color: #6b7280; font-size: 0.75em; direction: ltr; text-align:left; }
+  #audioBtn { padding: 12px 22px; font-size: 16px; border: none; border-radius: 24px; background: #34d399; color: #0f1115; font-weight: 700; cursor: pointer; margin-bottom: 10px; }
+  #audioBtn.off { background: #374151; color: #d1d5db; }
+  #voiceInfo { margin-top: 4px; font-size: 0.8em; color: #6b7280; min-height: 1.2em; }
+  #speakingBadge { display:inline-block; margin-left:8px; color:#34d399; font-size:0.8em; }
+</style>
+</head>
+<body>
+<h2>Traduction en direct</h2>
+<div id="status"></div>
+<button id="audioBtn" onclick="toggleAudio()">🔊 Activer la voix</button>
+<div id="voiceInfo"></div>
+<div id="current">En attente de traduction...</div>
+<div id="history"></div>
+
+<script>
+const params = new URLSearchParams(window.location.search);
+const sessionId = params.get('session');
+const socket = io();
+
+if (sessionId) {
+  socket.emit('join-session', sessionId);
+  document.getElementById('status').textContent = 'Session: ' + sessionId;
+} else {
+  document.getElementById('status').textContent = 'Aucune session specifiee dans le lien.';
+}
+
+// --- Synthese vocale (lecture a voix haute, langue adaptee a chaque message) ---
+let audioEnabled = false;
+let allVoices = [];
+let speakQueue = []; // { text, voicePrefix }
+let speaking = false;
+
+function populateVoices() {
+  allVoices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+}
+
+if (window.speechSynthesis) {
+  populateVoices();
+  window.speechSynthesis.onvoiceschanged = populateVoices;
+  // Sur certains navigateurs (notamment mobiles), getVoices() renvoie une liste
+  // vide au debut sans jamais declencher onvoiceschanged : on reessaie quelques fois.
+  let tries = 0;
+  const retry = setInterval(() => {
+    tries++;
+    if (window.speechSynthesis.getVoices().length > 0 || tries > 10) {
+      populateVoices();
+      clearInterval(retry);
+    }
+  }, 400);
+}
+
+let keepAliveTimer = null;
+
+function startKeepAlive() {
+  // Bug connu de Chrome/Android : le moteur de synthese vocale se "fige" apres
+  // quelques secondes d'inactivite et ignore les appels speak() suivants, surtout
+  // quand ils sont declenches par un evenement (ex: reception socket) plutot que
+  // par un clic direct. Le relancer periodiquement evite ce blocage.
+  if (keepAliveTimer) return;
+  keepAliveTimer = setInterval(() => {
+    if (!window.speechSynthesis.speaking) {
+      window.speechSynthesis.pause();
+      window.speechSynthesis.resume();
+    }
+  }, 4000);
+}
+
+function stopKeepAlive() {
+  if (keepAliveTimer) {
+    clearInterval(keepAliveTimer);
+    keepAliveTimer = null;
+  }
+}
+
+function toggleAudio() {
+  const btn = document.getElementById('audioBtn');
+  if (!window.speechSynthesis) {
+    alert("La synthese vocale n'est pas supportee sur ce navigateur.");
+    return;
+  }
+  audioEnabled = !audioEnabled;
+  if (audioEnabled) {
+    // "debloque" la synthese vocale sur mobile (necessite une interaction utilisateur directe)
+    window.speechSynthesis.cancel();
+    const unlock = new SpeechSynthesisUtterance('.');
+    unlock.volume = 1;
+    window.speechSynthesis.speak(unlock);
+    startKeepAlive();
+    btn.textContent = '🔇 Couper la voix';
+    btn.classList.remove('off');
+  } else {
+    stopKeepAlive();
+    window.speechSynthesis.cancel();
+    speakQueue = [];
+    speaking = false;
+    document.getElementById('voiceInfo').textContent = '';
+    btn.textContent = '🔊 Activer la voix';
+    btn.classList.add('off');
+  }
+}
+
+function bestVoiceFor(voicePrefix) {
+  if (!voicePrefix) return null;
+  const voices = allVoices.length ? allVoices : (window.speechSynthesis ? window.speechSynthesis.getVoices() : []);
+  return voices.find(v => v.lang && v.lang.toLowerCase().startsWith(voicePrefix)) || null;
+}
+
+function processQueue() {
+  if (speaking || speakQueue.length === 0) return;
+  const item = speakQueue.shift();
+  const utter = new SpeechSynthesisUtterance(item.text);
+  const matched = bestVoiceFor(item.voicePrefix);
+  if (matched) {
+    utter.voice = matched;
+    utter.lang = matched.lang;
+    document.getElementById('voiceInfo').textContent = `Voix : ${matched.name} (${matched.lang})`;
+  } else {
+    // Pas de voix correspondante disponible sur cet appareil : on force quand meme
+    // le tag de langue (certains moteurs essaient d'approcher la prononciation),
+    // et en cas d'echec on retente sans rien forcer pour garantir qu'un son sorte.
+    utter.lang = item.voicePrefix ? `${item.voicePrefix}-${item.voicePrefix.toUpperCase()}` : '';
+    document.getElementById('voiceInfo').textContent = allVoices.length === 0
+      ? 'Aucune voix trouvee sur cet appareil (reglages telephone)'
+      : `Pas de voix "${item.voicePrefix}" dispo, voix par defaut utilisee`;
+  }
+  utter.rate = 0.95;
+  speaking = true;
+  document.getElementById('speakingBadge') && (document.getElementById('speakingBadge').style.visibility = 'visible');
+  utter.onend = () => {
+    speaking = false;
+    processQueue();
+  };
+  utter.onerror = () => {
+    speaking = false;
+    if (!matched) {
+      const fallback = new SpeechSynthesisUtterance(item.text);
+      fallback.rate = 0.95;
+      window.speechSynthesis.speak(fallback);
+    }
+    processQueue();
+  };
+  window.speechSynthesis.speak(utter);
+}
+
+socket.on('new-translation', (data) => {
+  const dir = data.dir || 'rtl';
+  const current = document.getElementById('current');
+  current.textContent = data.translated;
+  current.style.direction = dir;
+
+  const div = document.createElement('div');
+  div.className = 'entry';
+  div.innerHTML = `<div class="original">${data.original}</div><div style="direction:${dir};">${data.translated}</div>`;
+  document.getElementById('history').prepend(div);
+
+  if (audioEnabled) {
+    speakQueue.push({ text: data.translated, voicePrefix: data.voicePrefix || 'ar' });
+    processQueue();
+  }
+});
+</script>
+</body>
+</html>

@@ -1,1 +1,193 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interface Orateur - Traduction Darija</title>
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Arial, sans-serif; max-width: 760px; margin: 0 auto; padding: 24px; background: #f6f7f9; color: #222; }
+  h1 { font-size: 1.4em; }
+  .card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+  textarea { width: 100%; height: 100px; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #ccc; }
+  button { padding: 10px 18px; font-size: 15px; margin-top: 10px; margin-right: 8px; cursor: pointer; border: none; border-radius: 8px; background: #2563eb; color: #fff; }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #6b7280; }
+  input[type=text] { font-size: 15px; padding: 8px; border-radius: 8px; border: 1px solid #ccc; }
+  select { font-size: 15px; padding: 6px; border-radius: 8px; }
+  #qrcode { margin-top: 12px; }
+  #link { word-break: break-all; margin-top: 10px; font-size: 14px; }
+  .entry { padding: 10px 0; border-bottom: 1px solid #eee; }
+  .original { color: #666; font-size: 0.9em; }
+  .translated { color: #047857; font-size: 1.2em; direction: rtl; font-weight: 600; }
+  label { font-weight: 600; display: block; margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<h1>Interface Orateur - Traduction Darija</h1>
 
+<div class="card">
+  <label>Code de session</label>
+  <input type="text" id="sessionId" value="">
+  <button class="secondary" onclick="startSession()">Demarrer / rejoindre la session</button>
+  <button class="secondary" onclick="document.getElementById('sessionId').value = randomCode(); startSession();">Nouveau code aleatoire</button>
+  <p style="font-size:13px; color:#666; margin-top:6px;">Ce code (et le lien/QR associe) est memorise sur cet appareil : il reste le meme a chaque reouverture de la page, sauf si vous le changez ici manuellement.</p>
+  <div id="link"></div>
+  <div id="qrcode"></div>
+</div>
+
+<div class="card">
+  <label>Langue source (ce que parle l'orateur)</label>
+  <select id="sourceLang"></select>
+
+  <label style="margin-top:16px;">Langue de sortie (ce que verra/entendra le public)</label>
+  <select id="targetLang">
+    <option value="darija">Arabe marocain (Darija)</option>
+    <option value="arabe_standard">Arabe standard (Fusha)</option>
+    <option value="francais">Francais</option>
+    <option value="anglais">Anglais</option>
+  </select>
+
+  <label style="margin-top:16px;">Texte a traduire</label>
+  <textarea id="text" placeholder="Tapez ou dictez le texte ici..."></textarea>
+  <div>
+    <button onclick="toggleDictation()" id="dictBtn">Dicter (micro)</button>
+    <button onclick="sendText()">Traduire et envoyer</button>
+  </div>
+  <label style="margin-top:14px; display:flex; align-items:center; gap:8px; font-weight:400;">
+    <input type="checkbox" id="autoSend" checked style="width:auto; margin:0;">
+    Envoi automatique pendant la dictee (chaque phrase reconnue est traduite et envoyee sans clic)
+  </label>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0;">Historique</h3>
+  <div id="history"></div>
+</div>
+
+<script>
+const socket = io();
+let currentSession = '';
+
+// Langues source proposees pour l'orateur : label affiche, texte envoye a l'IA
+// pour le prompt, et code de langue pour la dictee vocale (Web Speech API).
+const SOURCE_LANGS = [
+  { value: 'francais', label: 'Francais', recog: 'fr-FR' },
+  { value: 'anglais', label: 'Anglais', recog: 'en-US' },
+  { value: 'chinois', label: 'Chinois (mandarin)', recog: 'zh-CN' },
+  { value: 'espagnol', label: 'Espagnol', recog: 'es-ES' },
+  { value: 'allemand', label: 'Allemand', recog: 'de-DE' },
+  { value: 'italien', label: 'Italien', recog: 'it-IT' },
+  { value: 'portugais', label: 'Portugais', recog: 'pt-PT' },
+  { value: 'arabe', label: 'Arabe', recog: 'ar-SA' },
+  { value: 'russe', label: 'Russe', recog: 'ru-RU' },
+  { value: 'turc', label: 'Turc', recog: 'tr-TR' },
+  { value: 'neerlandais', label: 'Neerlandais', recog: 'nl-NL' },
+  { value: 'japonais', label: 'Japonais', recog: 'ja-JP' },
+  { value: 'coreen', label: 'Coreen', recog: 'ko-KR' },
+  { value: 'hindi', label: 'Hindi', recog: 'hi-IN' }
+];
+
+function populateSourceLangs() {
+  const select = document.getElementById('sourceLang');
+  select.innerHTML = '';
+  SOURCE_LANGS.forEach(l => {
+    const opt = document.createElement('option');
+    opt.value = l.value;
+    opt.textContent = l.label;
+    select.appendChild(opt);
+  });
+}
+populateSourceLangs();
+
+function randomCode() {
+  return Math.random().toString(36).substring(2, 7).toUpperCase();
+}
+
+function startSession() {
+  let id = document.getElementById('sessionId').value.trim().toUpperCase();
+  if (!id) {
+    id = randomCode();
+  }
+  document.getElementById('sessionId').value = id;
+  localStorage.setItem('darija_session_code', id); // memorise le code pour la prochaine ouverture
+  currentSession = id;
+  socket.emit('join-session', id);
+  const url = `${window.location.origin}/audience.html?session=${id}`;
+  document.getElementById('link').innerHTML = `Lien a partager avec le public : <br><a href="${url}" target="_blank">${url}</a>`;
+  document.getElementById('qrcode').innerHTML = '';
+  new QRCode(document.getElementById('qrcode'), { text: url, width: 200, height: 200 });
+}
+
+function sendPayload(text) {
+  const sourceLang = document.getElementById('sourceLang').value;
+  const targetLang = document.getElementById('targetLang').value;
+  if (!text || !currentSession) return;
+  socket.emit('send-text', { sessionId: currentSession, text, sourceLang, targetLang });
+}
+
+function sendText() {
+  const text = document.getElementById('text').value.trim();
+  if (!text || !currentSession) { alert('Demarrez une session et entrez un texte.'); return; }
+  sendPayload(text);
+  document.getElementById('text').value = '';
+}
+
+socket.on('new-translation', (data) => {
+  const div = document.createElement('div');
+  div.className = 'entry';
+  const dir = data.dir || 'rtl';
+  div.innerHTML = `<div class="original">${data.original}</div><div class="translated" style="direction:${dir};">${data.translated}</div>`;
+  document.getElementById('history').prepend(div);
+});
+
+socket.on('translation-error', (msg) => alert('Erreur de traduction: ' + msg));
+
+let recognition;
+let listening = false;
+function toggleDictation() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) { alert('Dictee non supportee sur ce navigateur (utilisez Chrome).'); return; }
+  if (!listening) {
+    recognition = new SpeechRecognition();
+    const lang = document.getElementById('sourceLang').value;
+    const langInfo = SOURCE_LANGS.find(l => l.value === lang);
+    recognition.lang = langInfo ? langInfo.recog : 'fr-FR';
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const transcript = event.results[event.results.length - 1][0].transcript.trim();
+      if (!transcript) return;
+      const autoSend = document.getElementById('autoSend').checked;
+      if (autoSend) {
+        sendPayload(transcript); // traduit et envoie directement, sans clic
+      } else {
+        document.getElementById('text').value += transcript + ' ';
+      }
+    };
+    recognition.onend = () => {
+      if (listening) recognition.start(); // relance automatique
+    };
+    recognition.start();
+    listening = true;
+    document.getElementById('dictBtn').textContent = 'Arreter la dictee';
+  } else {
+    listening = false;
+    recognition.stop();
+    document.getElementById('dictBtn').textContent = 'Dicter (micro)';
+  }
+}
+
+window.onload = () => {
+  // Reutilise le dernier code connu sur cet ordinateur/navigateur (meme lien/QR
+  // qu'auparavant). Seulement si aucun code n'a jamais ete utilise, on en genere
+  // un nouveau au hasard.
+  const saved = localStorage.getItem('darija_session_code');
+  document.getElementById('sessionId').value = saved || randomCode();
+  startSession();
+};
+</script>
+</body>
+</html>
