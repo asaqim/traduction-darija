@@ -20,7 +20,7 @@ const API_KEY = process.env.TRANSLATION_API_KEY;
 const MODEL = process.env.TRANSLATION_MODEL || ({
   anthropic: 'claude-3-5-haiku-20241022',
   openai: 'gpt-4o-mini',
-  groq: 'llama-3.3-70b-versatile',
+  groq: 'openai/gpt-oss-120b',
   huggingface: 'facebook/nllb-200-distilled-600M'
 }[PROVIDER] || 'gpt-4o-mini');
 
@@ -74,6 +74,30 @@ const TARGET_LANGS = {
     dir: 'ltr'
   }
 };
+
+// Reessaie une fois en cas d'echec reseau (ex: "fetch failed"), frequent et
+// generalement transitoire entre Railway et une API externe. N'intervient pas
+// sur les erreurs renvoyees par l'API elle-meme (celles-ci ont une reponse HTTP).
+async function fetchJsonWithRetry(url, options) {
+  try {
+    const res = await fetch(url, options);
+    const data = await res.json();
+    return { res, data };
+  } catch (err) {
+    console.error('Echec reseau, nouvelle tentative :', err.message);
+    await new Promise(r => setTimeout(r, 1000));
+    try {
+      const res = await fetch(url, options);
+      const data = await res.json();
+      return { res, data };
+    } catch (err2) {
+      throw new Error(
+        `Impossible de joindre ${new URL(url).hostname} (erreur reseau persistante : ${err2.message}). ` +
+        `Verifiez que l'adresse de l'API est correcte et que Railway autorise les connexions sortantes vers ce service.`
+      );
+    }
+  }
+}
 
 async function translateText(text, sourceLang, targetLangKey) {
   if (!API_KEY) {
@@ -140,7 +164,7 @@ async function translateText(text, sourceLang, targetLangKey) {
     }
     translated = Array.isArray(data) ? data[0].translation_text.trim() : (data.translation_text || '').trim();
   } else if (PROVIDER === 'anthropic') {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const { res, data } = await fetchJsonWithRetry('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -153,14 +177,13 @@ async function translateText(text, sourceLang, targetLangKey) {
         messages: [{ role: 'user', content: prompt }]
       })
     });
-    const data = await res.json();
     if (!res.ok) throw new Error(data.error?.message || 'Erreur API Anthropic');
     translated = data.content[0].text.trim();
   } else if (PROVIDER === 'openai' || PROVIDER === 'groq') {
     const url = PROVIDER === 'openai'
       ? 'https://api.openai.com/v1/chat/completions'
       : 'https://api.groq.com/openai/v1/chat/completions';
-    const res = await fetch(url, {
+    const { res, data } = await fetchJsonWithRetry(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -172,9 +195,14 @@ async function translateText(text, sourceLang, targetLangKey) {
         messages: [{ role: 'user', content: prompt }]
       })
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || `Erreur API ${PROVIDER}`);
-    translated = data.choices[0].message.content.trim();
+    if (!res.ok) throw new Error(data.error?.message || `Erreur API ${PROVIDER} (${res.status})`);
+    if (!data.choices || !data.choices[0] || !data.choices[0].message) {
+      throw new Error(`Reponse inattendue de l'API ${PROVIDER} : ${JSON.stringify(data).slice(0, 300)}`);
+    }
+    translated = (data.choices[0].message.content || '').trim();
+    if (!translated) {
+      throw new Error(`Le modele "${MODEL}" a renvoye une reponse vide. Verifiez que ce nom de modele existe bien sur ${PROVIDER}.`);
+    }
   } else {
     throw new Error(`Fournisseur de traduction inconnu: ${PROVIDER}`);
   }
