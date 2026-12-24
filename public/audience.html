@@ -17,26 +17,59 @@
   #audioBtn.off { background: #374151; color: #d1d5db; }
   #voiceInfo { margin-top: 4px; font-size: 0.8em; color: #6b7280; min-height: 1.2em; }
   #speakingBadge { display:inline-block; margin-left:8px; color:#34d399; font-size:0.8em; }
+  #joinRow { margin-bottom: 14px; }
+  #joinRow input { font-size: 15px; padding: 8px 10px; border-radius: 8px; border: none; text-transform: uppercase; width: 140px; text-align: center; }
+  #joinRow button { font-size: 14px; padding: 8px 14px; border-radius: 8px; border: none; background: #34d399; color: #0f1115; font-weight: 600; cursor: pointer; margin-left: 6px; }
 </style>
 </head>
 <body>
 <h2>Traduction en direct</h2>
 <div id="status"></div>
+<div id="joinRow">
+  <input type="text" id="sessionInput" placeholder="Code de session">
+  <button onclick="joinManual()">Rejoindre</button>
+</div>
 <button id="audioBtn" onclick="toggleAudio()">🔊 Activer la voix</button>
 <div id="voiceInfo"></div>
 <div id="current">En attente de traduction...</div>
 <div id="history"></div>
 
 <script>
-const params = new URLSearchParams(window.location.search);
-const sessionId = params.get('session');
+let currentSessionId = null;
 const socket = io();
 
-if (sessionId) {
-  socket.emit('join-session', sessionId);
-  document.getElementById('status').textContent = 'Session: ' + sessionId;
+function joinSession(id) {
+  if (!id) return;
+  id = id.trim().toUpperCase();
+  if (!id) return;
+  currentSessionId = id;
+  socket.emit('join-session', id);
+  document.getElementById('status').textContent = 'Session: ' + id;
+  document.getElementById('sessionInput').value = id;
+  document.getElementById('current').textContent = 'En attente de traduction...';
+  // Met a jour l'adresse affichee dans le navigateur (sans recharger la page),
+  // pratique pour retrouver/partager le lien de cette session precise.
+  const url = new URL(window.location.href);
+  url.searchParams.set('session', id);
+  window.history.replaceState({}, '', url);
+}
+
+function joinManual() {
+  const val = document.getElementById('sessionInput').value;
+  if (!val.trim()) { alert('Entrez un code de session.'); return; }
+  joinSession(val);
+}
+
+document.getElementById('sessionInput').addEventListener('keypress', (e) => {
+  if (e.key === 'Enter') joinManual();
+});
+
+const params = new URLSearchParams(window.location.search);
+const sessionFromUrl = params.get('session');
+if (sessionFromUrl) {
+  joinSession(sessionFromUrl);
 } else {
-  document.getElementById('status').textContent = 'Aucune session specifiee dans le lien.';
+  document.getElementById('status').textContent = 'Aucune session dans le lien : entrez le code ci-dessous.';
 }
 
 // --- Synthese vocale (lecture a voix haute, langue adaptee a chaque message) ---
