@@ -153,6 +153,15 @@ function bestVoiceFor(voicePrefix) {
   return voices.find(v => v.lang && v.lang.toLowerCase().startsWith(voicePrefix)) || null;
 }
 
+let watchdogTimer = null;
+
+function clearWatchdog() {
+  if (watchdogTimer) {
+    clearTimeout(watchdogTimer);
+    watchdogTimer = null;
+  }
+}
+
 function processQueue() {
   if (speaking || speakQueue.length === 0) return;
   const item = speakQueue.shift();
@@ -174,11 +183,27 @@ function processQueue() {
   utter.rate = 0.95;
   speaking = true;
   document.getElementById('speakingBadge') && (document.getElementById('speakingBadge').style.visibility = 'visible');
+
+  // Filet de securite : sur Chrome/Android, le moteur vocal peut se figer en
+  // plein milieu d'une phrase sans jamais declencher onend ni onerror, ce qui
+  // bloquerait tout le reste de la file pour toujours. Si rien ne s'est passe
+  // au bout d'un delai raisonnable, on force le passage a la suite.
+  clearWatchdog();
+  const estimatedMs = Math.max(4000, item.text.length * 150);
+  watchdogTimer = setTimeout(() => {
+    if (!speaking) return;
+    speaking = false;
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    processQueue();
+  }, estimatedMs);
+
   utter.onend = () => {
+    clearWatchdog();
     speaking = false;
     processQueue();
   };
   utter.onerror = () => {
+    clearWatchdog();
     speaking = false;
     if (!matched) {
       const fallback = new SpeechSynthesisUtterance(item.text);
