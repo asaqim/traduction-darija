@@ -55,11 +55,27 @@ async function translateText(text, sourceLang, targetLangKey) {
 
   const target = TARGET_LANGS[targetLangKey] || TARGET_LANGS.darija;
 
-  const prompt =
-    `Tu es un interprete simultane pour une conference. ` +
-    `Traduis le texte suivant, prononce en ${sourceLang}, vers le ${target.label}. ` +
-    `Reponds UNIQUEMENT avec la traduction, sans aucune explication ni guillemets.\n\n` +
-    `Texte: ${text}`;
+  let prompt;
+  if (sourceLang === 'darija_melangee') {
+    // Parler marocain typique : Darija melangee avec du francais, de l'anglais
+    // et parfois du tamazight dans la meme phrase (changement de code / "code-switching").
+    prompt =
+      `Tu es un interprete simultane pour une conference au Maroc. ` +
+      `Le texte suivant est une transcription de parole marocaine naturelle : elle peut melanger ` +
+      `l'arabe marocain (Darija), le francais, l'anglais, et parfois quelques mots de tamazight (berbere), ` +
+      `souvent dans la meme phrase (changement de code courant au Maroc). ` +
+      `Comprends le sens global de cette phrase mixte, meme si elle n'est pas dans une seule langue, ` +
+      `puis traduis l'ensemble vers le ${target.label}. ` +
+      `Si un mot isole en tamazight ne peut pas etre traduit avec certitude, garde-le tel quel plutot que d'inventer. ` +
+      `Reponds UNIQUEMENT avec la traduction, sans aucune explication ni guillemets.\n\n` +
+      `Texte: ${text}`;
+  } else {
+    prompt =
+      `Tu es un interprete simultane pour une conference. ` +
+      `Traduis le texte suivant, prononce en ${sourceLang}, vers le ${target.label}. ` +
+      `Reponds UNIQUEMENT avec la traduction, sans aucune explication ni guillemets.\n\n` +
+      `Texte: ${text}`;
+  }
 
   let translated;
 
