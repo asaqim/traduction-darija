@@ -150,6 +150,8 @@ let listening = false;
 let dictationFatalError = false;
 let pendingText = '';
 let silenceTimer = null;
+let notAllowedRetries = 0;
+const MAX_NOT_ALLOWED_RETRIES = 3;
 
 const DICT_ERROR_MESSAGES = {
   'not-allowed': "Microphone refuse. Verifiez l'autorisation microphone pour ce site/navigateur (reglages du telephone > Applications > Chrome > Autorisations > Microphone), puis reessayez.",
@@ -190,6 +192,7 @@ function toggleDictation() {
     // les segments marques comme definitifs (isFinal).
     recognition.interimResults = true;
     recognition.onstart = () => {
+      notAllowedRetries = 0; // le micro a bien demarre, on reinitialise le compteur
       setDictStatus('Micro actif, en ecoute...');
     };
     function finalizeSpeech(finalText) {
@@ -238,6 +241,14 @@ function toggleDictation() {
     recognition.onerror = (event) => {
       const known = DICT_ERROR_MESSAGES[event.error];
       if (known === null) return; // erreur benigne (silence, arret), on ignore
+      if (event.error === 'not-allowed' && notAllowedRetries < MAX_NOT_ALLOWED_RETRIES) {
+        // Souvent transitoire sur Android (le micro n'est pas encore libere par
+        // le redemarrage precedent), meme avec la permission bien accordee :
+        // on retente plutot que d'abandonner tout de suite.
+        notAllowedRetries++;
+        setDictStatus(`Micro temporairement indisponible, nouvelle tentative (${notAllowedRetries}/${MAX_NOT_ALLOWED_RETRIES})...`);
+        return; // onend va suivre et relancera recognition.start() apres le delai
+      }
       if (known !== undefined) {
         dictationFatalError = true;
         listening = false;
@@ -249,7 +260,15 @@ function toggleDictation() {
     };
     recognition.onend = () => {
       if (listening && !dictationFatalError) {
-        try { recognition.start(); } catch (e) { /* deja demarre, ignore */ }
+        // Petit delai avant de redemarrer : sur Android, relancer start() trop
+        // vite (dans le meme cycle que onend) fait parfois echouer l'acces au
+        // micro avec l'erreur "not-allowed", meme quand la permission est bien
+        // accordee (le systeme n'a pas encore libere le micro precedent).
+        setTimeout(() => {
+          if (listening && !dictationFatalError) {
+            try { recognition.start(); } catch (e) { /* deja demarre, ignore */ }
+          }
+        }, 300);
       }
     };
     try {
